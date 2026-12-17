@@ -3926,6 +3926,7 @@ function upsertCurrentFile(mode){
 function saveLocal(){
   if(upsertCurrentFile("manual")){
     showSaveToast("Dossier enregistré");
+    if(typeof ptbAutoTransmitAfterSave === "function") void ptbAutoTransmitAfterSave();
   }
 }
 
