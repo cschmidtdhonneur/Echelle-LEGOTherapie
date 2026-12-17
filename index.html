@@ -2171,7 +2171,6 @@ function ptbDefaultContributorProfile(){
     practiceMode: "",
     countryRegion: "",
     email: "",
-    collaborativeConsent: false,
     professionalId: ""
   };
 }
@@ -2204,7 +2203,7 @@ function ptbSaveContributorProfile(profile){
 }
 function ptbSetContributorField(field, value){
   const profile = ptbLoadContributorProfile();
-  profile[field] = field === "collaborativeConsent" ? Boolean(value) : value;
+  profile[field] = value;
   const saved = ptbSaveContributorProfile(profile);
   if(field === "professionalName"){
     const parts = String(value || "").trim().split(/\s+/);
@@ -4855,7 +4854,6 @@ function ptbBuildSupabaseResearchRows(payload, contributorProfile){
         items: scoresByEval.filter(item => Number(item.evaluation_numero) === evaluationNumber)
       },
       goals_json: goals.filter(item => Number(item.evaluation_numero) === evaluationNumber),
-      consent_confirmed: Boolean(contributorProfile && contributorProfile.collaborativeConsent),
       app_version: PTB_APP_VERSION
     };
   });
