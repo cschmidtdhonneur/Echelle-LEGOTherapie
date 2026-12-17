@@ -184,9 +184,13 @@
     if (op === 'list') run(() => list(false));
     if (op === 'more' && next !== null) run(() => list(true));
   });
-  saveLocal = function () {
+  saveLocal = function (repair = false) {
     try { localSave(); } catch (error) { updateSaveStatus(error.message); showSaveToast(error.message); return; }
     updateSaveStatus('Sur cet appareil : enregistré · Espace membre : en cours…');
+    // Uniquement sur clic explicite, jamais lors de la synchronisation Wix.
+    if (typeof ptbAutoTransmitAfterSave === 'function') {
+      void ptbAutoTransmitAfterSave(repair).catch(() => showSaveToast('Envoi Google Sheets non confirmé.'));
+    }
     if (busy) { queuedFile = state.fileId; return; }
     run(() => save());
   };

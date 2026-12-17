@@ -1959,7 +1959,7 @@ body{top:0!important}
     <span class="chipIcon"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
     <div><b id="saveStatusText">Stockage non vérifié</b><small>Aujourd’hui</small></div>
   </div>
-  <button class="manualSaveBtn" onclick="saveLocal()">
+  <button class="manualSaveBtn" onclick="saveLocal(event.shiftKey)">
     <span><svg viewBox="0 0 24 24"><path d="M5 4h12l2 2v14H5z"/><path d="M8 4v6h8V4"/><path d="M8 20v-6h8v6"/></svg></span> Enregistrer maintenant
   </button>
   <div class="evaluatorChip">
@@ -2519,7 +2519,7 @@ function ptbRecoverLocalDraft(){
     state=draft.state;ensureStateShape();render();
   }catch(error){console.warn("Récupération du brouillon impossible",error)}
 }
-function saveLocal(){
+function saveLocal(repair=false){
   const patientKey=(state.patient.name||"sans_nom").toLowerCase().replace(/\W+/g,"_")+"_"+(state.patient.birth||"date");
   const id="ptb_dossier_"+patientKey+"_"+Date.now();
   try{
@@ -2528,7 +2528,7 @@ function saveLocal(){
     localStorage.setItem("ptb_patient_files",JSON.stringify(saves.slice(0,100)));
     ptbAutosaveDraft();
     alert("Copie locale enregistrée sur cet appareil. Après « Enregistrer maintenant », l’envoi automatique est tenté dès qu’une évaluation datée comporte au moins une cotation.");
-    if(typeof ptbAutoTransmitAfterSave === "function") ptbAutoTransmitAfterSave();
+    if(typeof ptbAutoTransmitAfterSave === "function") ptbAutoTransmitAfterSave(repair);
   }catch(error){
     alert("ATTENTION : impossible d’enregistrer le dossier sur cet appareil (stockage indisponible ou saturé). Ne fermez pas cette page ; exportez votre document.");
     console.error("Enregistrement du dossier impossible",error);
@@ -2543,7 +2543,7 @@ document.addEventListener("keydown", e => { if(e.key === "Escape") closeMobileMe
 window.addEventListener("pagehide",()=>{if(window.ptbDraftSaveTimer)ptbAutosaveDraft()});
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>setTimeout(ptbRecoverLocalDraft,250));
 else setTimeout(ptbRecoverLocalDraft,250);
-function headerActions(){return `<div class="actions noPrint"><button class="primary" onclick="saveLocal()">Enregistrer maintenant</button><button class="secondary" onclick="newFromCurrent()">Nouvelle évaluation vierge</button><button class="secondary" onclick="state.view='export'; render()">Préparer l’export</button></div>`}
+function headerActions(){return `<div class="actions noPrint"><button class="primary" onclick="saveLocal(event.shiftKey)">Enregistrer maintenant</button><button class="secondary" onclick="newFromCurrent()">Nouvelle évaluation vierge</button><button class="secondary" onclick="state.view='export'; render()">Préparer l’export</button></div>`}
 function evalTabs(){return `<div class="evalTabs noPrint">`+state.evals.map((e,i)=>`<div class="evalTab ${i===state.activeEval?'active':''}" onclick="state.activeEval=${i};lastSessionItem=null;render()"><b>Évaluation ${i+1}</b><input type="date" value="${e.date||""}" onclick="event.stopPropagation()" oninput="state.evals[${i}].date=this.value;render({preserveScroll:true})"><small>${i>0 && e.sessionsSincePrevious ? e.sessionsSincePrevious+" séance(s)" : e.date ? "Date modifiable" : "Non renseignée"}</small></div>`).join("")+`</div>`}
 function sessionsSincePreviousCard(){
   const e = activeE();
@@ -3923,10 +3923,10 @@ function upsertCurrentFile(mode){
 }
 
 /* On remplace la sauvegarde manuelle existante pour éviter les doublons */
-function saveLocal(){
+function saveLocal(repair=false){
   if(upsertCurrentFile("manual")){
     showSaveToast("Dossier enregistré");
-    if(typeof ptbAutoTransmitAfterSave === "function") void ptbAutoTransmitAfterSave();
+    if(typeof ptbAutoTransmitAfterSave === "function") void ptbAutoTransmitAfterSave(repair);
   }
 }
 
@@ -3984,14 +3984,14 @@ if(typeof viewSaves === "function"){
     if(!saves.length){
       return `<h2>Mes dossiers</h2>${typeof pageIntro==="function" ? pageIntro("Sauvegardes locales", "Les dossiers sont enregistrés automatiquement sur cet appareil et ce navigateur. Sur iPad ou Safari, il est recommandé de télécharger une copie du dossier pour éviter toute perte si le navigateur nettoie ses données.", "▣") : ""}
       <div class="exportTopActions noPrint" style="margin:0 0 18px">
-        <button class="primary" onclick="saveLocal()">Enregistrer maintenant</button>
+        <button class="primary" onclick="saveLocal(event.shiftKey)">Enregistrer maintenant</button>
         <button class="secondary" onclick="ptbImportJSON()">Importer un dossier</button>
       </div>
       <div class="notice">Aucune sauvegarde locale pour l’instant. Dès que vous commencerez à remplir une évaluation, le dossier sera sauvegardé automatiquement ici. Pour un suivi important, utilisez aussi le bouton “Dossier” en haut de page afin de télécharger une copie de sécurité.</div>`;
     }
     return `<h2>Mes dossiers</h2>${typeof pageIntro==="function" ? pageIntro("Sauvegardes locales", "Les dossiers sont enregistrés automatiquement sur cet appareil et ce navigateur. Pour sécuriser un suivi, téléchargez aussi une copie du dossier, surtout sur iPad ou Safari.", "▣") : ""}
     <div class="exportTopActions noPrint" style="margin:0 0 18px">
-      <button class="primary" onclick="saveLocal()">Enregistrer maintenant</button>
+      <button class="primary" onclick="saveLocal(event.shiftKey)">Enregistrer maintenant</button>
       <button class="secondary" onclick="ptbExportJSON()">Télécharger le dossier ouvert</button>
       <button class="secondary" onclick="ptbImportJSON()">Importer un dossier</button>
     </div>
@@ -5013,7 +5013,16 @@ async function ptbAutoTransmissionFingerprint(payload){
   const digest=await crypto.subtle.digest("SHA-256",bytes);
   return Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,"0")).join("");
 }
-async function ptbAutoTransmitAfterSave(){
+async function ptbRecoveryDigest(id, payload){
+  const rows=payload.lignes_items.map(x=>JSON.stringify([
+    payload.code_participant,payload.mode,x.evaluation_numero,x.date_evaluation,
+    x.domaine,x.code_item,x.score,x.aide
+  ].map(v=>String(v ?? "").normalize("NFC").trim()))).sort();
+  const bytes=new TextEncoder().encode(JSON.stringify([id,rows]));
+  const hash=await crypto.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function ptbAutoTransmitAfterSave(repair=false){
   const profile=ptbLoadContributorProfile();
   const missing=[];
   if(!String(profile.professionalName||"").trim()) missing.push("nom professionnel");
@@ -5047,11 +5056,22 @@ async function ptbAutoTransmitAfterSave(){
     const fingerprint=await ptbAutoTransmissionFingerprint(payload);
     const history=ptbAutoTransmissionHistory();
     const previous=history[fingerprint];
-    if(previous&&previous.status==="confirmed"&&previous.summary_written===true){
+    let recoveryId="";
+    if(repair===true){
+      const token=prompt("Reprise d’une synthèse manquante. Collez la référence de réparation correspondant aux cotations déjà reçues. Annuler pour ne rien envoyer.");
+      if(!token) return;
+      const match=/^(ptb_[0-9]+):([a-f0-9]{64})$/.exec(token.trim());
+      if(!match || await ptbRecoveryDigest(match[1],payload)!==match[2]){
+        alert("La référence ne correspond pas au participant ou aux cotations. Aucun envoi effectué.");
+        return;
+      }
+      recoveryId=match[1];
+    }
+    if(!recoveryId&&previous&&previous.status==="confirmed"&&previous.summary_written===true){
       ptbPublicToast("Cette évaluation a déjà été transmise. Aucun doublon n’a été envoyé.");
       return;
     }
-    const transmissionId=previous&&previous.transmission_id?previous.transmission_id:"ptb_auto_"+fingerprint;
+    const transmissionId=recoveryId||(previous&&previous.transmission_id?previous.transmission_id:"ptb_auto_"+fingerprint);
     payload.transmission_id=transmissionId;
     payload.researchPayload=payload.researchPayload||{};
     payload.researchPayload.transmission_id=transmissionId;
@@ -5460,7 +5480,7 @@ function ptbPublicToast(message){
         <span class="chipIcon"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
         <div><b id="saveStatusText2">Sauvegarde active</b></div>
       </div>
-      <button class="manualSaveBtn" style="height:44px" onclick="saveLocal()">
+      <button class="manualSaveBtn" style="height:44px" onclick="saveLocal(event.shiftKey)">
         <span><svg viewBox="0 0 24 24"><path d="M5 4h12l2 2v14H5z"/><path d="M8 4v6h8V4"/><path d="M8 20v-6h8v6"/></svg></span>
         Enregistrer
       </button>
@@ -6006,6 +6026,6 @@ const ptbPreviousContributions=viewContributions;
 viewContributions=function(){return ptbReceiptPanel()+ptbPreviousContributions()};
 
 </script>
-<script src="wix-backup.js?v=3"></script>
+<script src="wix-backup.js?v=4"></script>
 </body></html>
 
