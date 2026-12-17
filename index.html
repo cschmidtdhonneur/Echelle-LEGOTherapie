@@ -2229,7 +2229,7 @@ function ptbContributorProfileCard(){
       <div><label>Mode d’exercice</label><select onchange="ptbSetContributorField('practiceMode', this.value)"><option value="">Sélectionner</option>${practiceOptions.map(opt=>`<option value="${ptbAttr(opt)}" ${profile.practiceMode===opt?'selected':''}>${opt}</option>`).join("")}</select></div>
       <div><label>Email</label><input type="email" value="${ptbAttr(profile.email)}" oninput="ptbSetContributorField('email', this.value)" placeholder="utilisé seulement localement"></div>
       <div><label>Identifiant professionnel transmis</label><input id="professionalContributorId" value="${ptbAttr(profile.professionalId)}" readonly></div>
-      <div class="notice" style="grid-column:1/-1;margin:0">L’envoi automatique vers le programme de recherche s’effectue après « Enregistrer maintenant », dès qu’une évaluation initiale et au moins une réévaluation sont cotées.</div>
+      <div class="notice" style="grid-column:1/-1;margin:0">L’envoi automatique vers le programme de recherche s’effectue après « Enregistrer maintenant », dès qu’une évaluation datée comporte au moins une cotation.</div>
     </div>
   </div>`;
 }
@@ -2527,7 +2527,7 @@ function saveLocal(){
     saves.unshift({id,patientKey,savedAt:new Date().toISOString(),state:JSON.parse(JSON.stringify(state))});
     localStorage.setItem("ptb_patient_files",JSON.stringify(saves.slice(0,100)));
     ptbAutosaveDraft();
-    alert("Copie locale enregistrée sur cet appareil. Si la transmission automatique est activée et qu’une évaluation initiale et une réévaluation sont cotées, l’envoi sera tenté après l’enregistrement.");
+    alert("Copie locale enregistrée sur cet appareil. Après « Enregistrer maintenant », l’envoi automatique est tenté dès qu’une évaluation datée comporte au moins une cotation.");
     if(typeof ptbAutoTransmitAfterSave === "function") ptbAutoTransmitAfterSave();
   }catch(error){
     alert("ATTENTION : impossible d’enregistrer le dossier sur cet appareil (stockage indisponible ou saturé). Ne fermez pas cette page ; exportez votre document.");
@@ -4911,14 +4911,9 @@ window.ptbTransmitToGoogleSheet = function(options){
     render();
     return;
   }
-  if(!payload.evaluations_selectionnees.split(",").map(x=>x.trim()).includes("1") || payload.evaluations_selectionnees.split(",").filter(Boolean).length < 2){
-    alert("Merci de sélectionner au moins l’évaluation initiale et une réévaluation avant de transmettre les données.");
-    return;
-  }
   const selectedEvalNumbers = payload.evaluations_selectionnees.split(",").map(x=>Number(x.trim())).filter(Boolean);
-  const missingSessions = selectedEvalNumbers.filter(n => n > 1 && !payload["eval_" + n + "_seances_depuis_precedente"]);
-  if(missingSessions.length){
-    alert("Merci de renseigner le nombre de séances depuis l’évaluation précédente pour : " + missingSessions.map(n=>"évaluation "+n).join(", ") + ".");
+  if(!selectedEvalNumbers.length){
+    alert("Merci de sélectionner au moins une évaluation cotée avant de transmettre les données.");
     return;
   }
   if(!payload.lignes_items.length){
@@ -5030,15 +5025,11 @@ async function ptbAutoTransmitAfterSave(){
     const hasRatings=ev&&ev.ratings&&Object.keys(ev.ratings).length>0;
     return hasRatings&&ev.date?i:null;
   }).filter(i=>i!==null);
-  if(!indexes.includes(0)||indexes.filter(i=>i>0).length===0){
-    ptbPublicToast("Transmission en attente : renseignez l’évaluation initiale et au moins une réévaluation.");
+  if(!indexes.length){
+    ptbPublicToast("Transmission en attente : renseignez au moins une évaluation datée avec une cotation.");
     return;
   }
-  const selected=indexes.filter(i=>i===0||Number(s.evals[i].sessionsSincePrevious)>0);
-  if(selected.length<2){
-    ptbPublicToast("Transmission en attente : renseignez le nombre de séances depuis la réévaluation.");
-    return;
-  }
+  const selected=indexes;
   const priorSelection=s.exportOptions&&Array.isArray(s.exportOptions.selectedEvals)?[...s.exportOptions.selectedEvals]:null;
   s.exportOptions=s.exportOptions||{};
   s.exportOptions.selectedEvals=selected;
@@ -5903,7 +5894,7 @@ setInterval(ptbKillTranslateChrome, 900);
   viewSaves = function(){
     let html;try{html=previousViewSaves()}catch(e){return `<h2>Mes dossiers</h2><div class="notice">Les données locales sont illisibles ou indisponibles. Elles ne seront pas écrasées. Téléchargez le dossier ouvert et conservez les copies existantes.</div>`}
     const action = `<div class="noPrint" style="margin:0 0 18px"><button class="primary" onclick="ptbStartNewDossier()">+ Créer un nouveau dossier</button> <button class="secondary" onclick="ptbBackupAllDossiers()">Télécharger tous les dossiers</button> <button class="secondary" onclick="ptbRestoreAllDossiers()">Restaurer une copie complète</button><p style="margin:8px 0 0;color:#667085;font-size:14px">Utilisez toujours ce bouton pour un nouveau bénéficiaire : le dossier précédent restera conservé.</p></div>`;
-    html=html.replace("</h2>", "</h2>"+action+`<div class="notice">Enregistrement automatique : sur cet appareil. Copie de sécurité : fichier JSON à conserver. PDF : document de lecture. Recherche : envoi distinct depuis « Contribuer au projet de recherche » ; cocher le consentement ne transmet pas les données.</div><label for="lbtDossierSearch">Rechercher un bénéficiaire</label><input id="lbtDossierSearch" type="search" placeholder="Nom ou prénom" oninput="document.querySelectorAll('.saveCard tbody tr').forEach(row=>row.hidden=!row.textContent.toLocaleLowerCase('fr').includes(this.value.toLocaleLowerCase('fr')))">`);
+    html=html.replace("</h2>", "</h2>"+action+`<div class="notice">Enregistrement automatique : sur cet appareil. Copie de sécurité : fichier JSON à conserver. PDF : document de lecture. Recherche : transmission automatique après « Enregistrer maintenant », dès qu’une évaluation datée comporte au moins une cotation.</div><label for="lbtDossierSearch">Rechercher un bénéficiaire</label><input id="lbtDossierSearch" type="search" placeholder="Nom ou prénom" oninput="document.querySelectorAll('.saveCard tbody tr').forEach(row=>row.hidden=!row.textContent.toLocaleLowerCase('fr').includes(this.value.toLocaleLowerCase('fr')))">`);
     return html;
   };
 
