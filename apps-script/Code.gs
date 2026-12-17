@@ -146,7 +146,7 @@ function buildSummaryRow_(p, headers) {
     "competences sociales": "competences_sociales"
   };
   headers.forEach(header => {
-    const match = String(header).match(/^Eval (\\d+) (.+) %$/);
+    const match = String(header).match(/^Eval (\d+) (.+) %$/);
     if (!match) return;
     const field = domainKeys[match[2]];
     if (field) values[header] = p["eval_" + match[1] + "_" + field + "_pct"] || "";
