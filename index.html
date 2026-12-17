@@ -4937,11 +4937,11 @@ window.ptbTransmitToGoogleSheet = function(options){
   }).then(async response=>{
     if(!response.ok || response.type==="opaque")throw new Error("Réponse serveur non vérifiable");
     const receipt=await response.json();
-    if(receipt.ok!==true || receipt.transmission_id!==payload.transmission_id || typeof receipt.receipt_id!=="string" || !receipt.receipt_id)throw new Error("Accusé de réception absent ou incompatible");
+    if(receipt.ok!==true || receipt.transmission_id!==payload.transmission_id || typeof receipt.receipt_id!=="string" || !receipt.receipt_id || receipt.summary_written!==true)throw new Error("La synthèse n’a pas été confirmée dans l’onglet Réponses.");
     ptbRecordAttempt(payload,"confirmed",receipt.receipt_id);
     ptbRecordContributionTransmission(payload,receipt.receipt_id);
     ptbPublicToast("Réception confirmée. Reçu : "+receipt.receipt_id);
-    return {ok:true, receipt_id:receipt.receipt_id};
+    return {ok:true, receipt_id:receipt.receipt_id, summary_written:true};
   }).catch(err=>{
     ptbRecordAttempt(payload,"unconfirmed");
     if(options.auto){
@@ -4964,16 +4964,20 @@ function ptbRecordContributionTransmission(payload,receipt){
       .split(",")
       .map(x=>x.trim())
       .filter(Boolean);
-    records.unshift({
+    const transmissionId=payload.transmission_id || "ptb_" + Date.now();
+    const entry={
       receipt_status:"confirmed",
       receipt_id:receipt,
-      transmission_id: payload.transmission_id || "ptb_" + Date.now(),
+      transmission_id:transmissionId,
       date_transmission: payload.date_transmission || new Date().toISOString(),
       code_participant: payload.code_participant || "",
       identifiant_professionnel: payload.identifiant_professionnel || "",
       evaluations_envoyees: selected.length,
       evaluations_selectionnees: selected.join(", ")
-    });
+    };
+    const existingIndex=records.findIndex(x=>x.transmission_id===transmissionId);
+    if(existingIndex>=0) records[existingIndex]=entry;
+    else records.unshift(entry);
     localStorage.setItem(key, JSON.stringify(records.slice(0, 500)));
   }catch(e){}
 }
@@ -5043,7 +5047,7 @@ async function ptbAutoTransmitAfterSave(){
     const fingerprint=await ptbAutoTransmissionFingerprint(payload);
     const history=ptbAutoTransmissionHistory();
     const previous=history[fingerprint];
-    if(previous&&previous.status==="confirmed"){
+    if(previous&&previous.status==="confirmed"&&previous.summary_written===true){
       ptbPublicToast("Cette évaluation a déjà été transmise. Aucun doublon n’a été envoyé.");
       return;
     }
@@ -5058,7 +5062,7 @@ async function ptbAutoTransmitAfterSave(){
     if(keys.length>500) keys.slice(0,keys.length-500).forEach(k=>delete history[k]);
     ptbSaveAutoTransmissionHistory(history);
     const result=await window.ptbTransmitToGoogleSheet({auto:true,payload});
-    history[fingerprint]={status:result&&result.ok?"confirmed":"unconfirmed",transmission_id:transmissionId,receipt_id:result&&result.receipt_id||"",attempted_at:history[fingerprint].attempted_at};
+    history[fingerprint]={status:result&&result.ok?"confirmed":"unconfirmed",summary_written:!!(result&&result.summary_written),transmission_id:transmissionId,receipt_id:result&&result.receipt_id||"",attempted_at:history[fingerprint].attempted_at};
     ptbSaveAutoTransmissionHistory(history);
   }catch(error){
     ptbPublicToast("Transmission automatique non réalisée : "+(error.message||"erreur inattendue")+". L’envoi manuel reste disponible.");
