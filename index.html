@@ -2171,7 +2171,6 @@ function ptbDefaultContributorProfile(){
     practiceMode: "",
     countryRegion: "",
     email: "",
-    collaborativeConsent: false,
     professionalId: ""
   };
 }
@@ -2204,7 +2203,7 @@ function ptbSaveContributorProfile(profile){
 }
 function ptbSetContributorField(field, value){
   const profile = ptbLoadContributorProfile();
-  profile[field] = field === "collaborativeConsent" ? Boolean(value) : value;
+  profile[field] = value;
   const saved = ptbSaveContributorProfile(profile);
   if(field === "professionalName"){
     const parts = String(value || "").trim().split(/\s+/);
@@ -2230,7 +2229,7 @@ function ptbContributorProfileCard(){
       <div><label>Mode d’exercice</label><select onchange="ptbSetContributorField('practiceMode', this.value)"><option value="">Sélectionner</option>${practiceOptions.map(opt=>`<option value="${ptbAttr(opt)}" ${profile.practiceMode===opt?'selected':''}>${opt}</option>`).join("")}</select></div>
       <div><label>Email</label><input type="email" value="${ptbAttr(profile.email)}" oninput="ptbSetContributorField('email', this.value)" placeholder="utilisé seulement localement"></div>
       <div><label>Identifiant professionnel transmis</label><input id="professionalContributorId" value="${ptbAttr(profile.professionalId)}" readonly></div>
-      <label class="checkline" style="align-items:center;margin:0"><input type="checkbox" ${profile.collaborativeConsent?'checked':''} onchange="ptbSetContributorField('collaborativeConsent', this.checked)"> Consentement à participer au programme collaboratif</label>
+      <div class="notice" style="grid-column:1/-1;margin:0">L’envoi automatique vers le programme de recherche s’effectue après « Enregistrer maintenant », dès qu’une évaluation datée comporte au moins une cotation.</div>
     </div>
   </div>`;
 }
@@ -2528,7 +2527,8 @@ function saveLocal(){
     saves.unshift({id,patientKey,savedAt:new Date().toISOString(),state:JSON.parse(JSON.stringify(state))});
     localStorage.setItem("ptb_patient_files",JSON.stringify(saves.slice(0,100)));
     ptbAutosaveDraft();
-    alert("Copie locale enregistrée sur cet appareil uniquement. ATTENTION : elle peut disparaître si le navigateur efface ses données. Téléchargez aussi le dossier complet avec « Télécharger le dossier ouvert » et conservez-le dans un emplacement sécurisé.");
+    alert("Copie locale enregistrée sur cet appareil. Après « Enregistrer maintenant », l’envoi automatique est tenté dès qu’une évaluation datée comporte au moins une cotation.");
+    if(typeof ptbAutoTransmitAfterSave === "function") ptbAutoTransmitAfterSave();
   }catch(error){
     alert("ATTENTION : impossible d’enregistrer le dossier sur cet appareil (stockage indisponible ou saturé). Ne fermez pas cette page ; exportez votre document.");
     console.error("Enregistrement du dossier impossible",error);
@@ -4521,7 +4521,7 @@ render();
    3. Coller le script fourni dans le fichier INSTRUCTIONS_MISE_EN_LIGNE.md.
    4. Deployer comme application web, puis coller l'URL ci-dessous. */
 const PTB_GOOGLE_SHEET_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbyFRbeAWWwMW6D_kyKV4A43KEIEGZKjH657GeJmUoMGQjIV0GvqPGGyqmPP2DO8Ty9fVw/exec";
-const PTB_APP_VERSION = "2026.06.20-research-supabase";
+const PTB_APP_VERSION = "2026.12.17-auto-transmission";
 const PTB_SUPABASE_URL = "";
 const PTB_SUPABASE_ANON_KEY = "";
 
@@ -4854,7 +4854,6 @@ function ptbBuildSupabaseResearchRows(payload, contributorProfile){
         items: scoresByEval.filter(item => Number(item.evaluation_numero) === evaluationNumber)
       },
       goals_json: goals.filter(item => Number(item.evaluation_numero) === evaluationNumber),
-      consent_confirmed: Boolean(contributorProfile && contributorProfile.collaborativeConsent),
       app_version: PTB_APP_VERSION
     };
   });
@@ -4879,7 +4878,8 @@ function ptbSendToSupabase(payload, contributorProfile){
   });
 }
 
-window.ptbTransmitToGoogleSheet = function(){
+window.ptbTransmitToGoogleSheet = function(options){
+  options = options || {};
   if(!PTB_GOOGLE_SHEET_WEBHOOK_URL || PTB_GOOGLE_SHEET_WEBHOOK_URL.includes("COLLER_ICI")){
     alert("Le bouton est pret, mais il faut encore coller l'adresse Google Apps Script dans le fichier HTML pour relier la Google Sheet.");
     return;
@@ -4887,7 +4887,7 @@ window.ptbTransmitToGoogleSheet = function(){
 
   let payload;
   try {
-    payload = ptbBuildTransmissionPayload();
+    payload = options.payload || ptbBuildTransmissionPayload();
   } catch(e) {
     alert(e.message || "Impossible de preparer les donnees.");
     return;
@@ -4911,21 +4911,9 @@ window.ptbTransmitToGoogleSheet = function(){
     render();
     return;
   }
-  if(!contributorProfile.collaborativeConsent){
-    alert("Merci de cocher le consentement au programme collaboratif avant de transmettre les données.");
-    state.view = "info";
-    render();
-    return;
-  }
-
-  if(!payload.evaluations_selectionnees.split(",").map(x=>x.trim()).includes("1") || payload.evaluations_selectionnees.split(",").filter(Boolean).length < 2){
-    alert("Merci de sélectionner au moins l’évaluation initiale et une réévaluation avant de transmettre les données.");
-    return;
-  }
   const selectedEvalNumbers = payload.evaluations_selectionnees.split(",").map(x=>Number(x.trim())).filter(Boolean);
-  const missingSessions = selectedEvalNumbers.filter(n => n > 1 && !payload["eval_" + n + "_seances_depuis_precedente"]);
-  if(missingSessions.length){
-    alert("Merci de renseigner le nombre de séances depuis l’évaluation précédente pour : " + missingSessions.map(n=>"évaluation "+n).join(", ") + ".");
+  if(!selectedEvalNumbers.length){
+    alert("Merci de sélectionner au moins une évaluation cotée avant de transmettre les données.");
     return;
   }
   if(!payload.lignes_items.length){
@@ -4952,9 +4940,15 @@ window.ptbTransmitToGoogleSheet = function(){
     ptbRecordAttempt(payload,"confirmed",receipt.receipt_id);
     ptbRecordContributionTransmission(payload,receipt.receipt_id);
     ptbPublicToast("Réception confirmée. Reçu : "+receipt.receipt_id);
+    return {ok:true, receipt_id:receipt.receipt_id};
   }).catch(err=>{
     ptbRecordAttempt(payload,"unconfirmed");
+    if(options.auto){
+      ptbPublicToast("Envoi sans accusé confirmé. Aucun renvoi automatique ne sera tenté. Vérifiez « Mes contributions » avant tout nouvel envoi.");
+      return {ok:false, error:err.message};
+    }
     alert("Réception NON confirmée. Le serveur a peut-être reçu l’envoi, mais aucun reçu vérifiable n’a été obtenu. Ne renvoyez pas immédiatement les mêmes données. Référence : "+payload.transmission_id+". "+err.message);
+    return {ok:false, error:err.message};
   }).finally(()=>{
     clearTimeout(timeout);
     btns.forEach(btn=>{btn.disabled=false;btn.textContent=btn.dataset.oldText||"Contribuer au projet de recherche"});
@@ -4981,6 +4975,96 @@ function ptbRecordContributionTransmission(payload,receipt){
     });
     localStorage.setItem(key, JSON.stringify(records.slice(0, 500)));
   }catch(e){}
+}
+
+function ptbAutoTransmissionHistory(){
+  try{return JSON.parse(localStorage.getItem("ptb_auto_transmission_history_v1")||"{}")}catch(e){return {}}
+}
+function ptbSaveAutoTransmissionHistory(history){
+  try{localStorage.setItem("ptb_auto_transmission_history_v1",JSON.stringify(history))}catch(e){console.warn("Historique d’envoi automatique non enregistré",e)}
+}
+async function ptbAutoTransmissionFingerprint(payload){
+  const research=payload.researchPayload||{};
+  const snapshot={
+    code_participant:payload.code_participant||"",
+    identifiant_professionnel:payload.identifiant_professionnel||"",
+    mode:payload.mode||"",
+    evaluations_selectionnees:payload.evaluations_selectionnees||"",
+    dates_evaluation:research.dates_evaluation||[],
+    scores_par_item:(research.scores_par_item||[]).map(x=>({
+      evaluation_numero:x.evaluation_numero,date_evaluation:x.date_evaluation,
+      nombre_seances_depuis_precedente:x.nombre_seances_depuis_precedente,
+      domaine:x.domaine,code_item:x.code_item,score:x.score,aide:x.aide
+    })),
+    scores_evaluations:research.scores_evaluations||[],
+    objectifs_travailles:research.objectifs_travailles||[],
+    age:research.age||{},sexe_ou_genre:research.sexe_ou_genre||"",
+    profil_general:research.profil_general||"",contexte:research.contexte||"",
+    frequence_seances:research.frequence_seances||"",duree_seance:research.duree_seance||"",
+    motif_accompagnement:research.motif_accompagnement||""
+  };
+  if(!window.crypto||!crypto.subtle||!window.TextEncoder) throw new Error("Calcul d’empreinte indisponible sur cet appareil.");
+  const bytes=new TextEncoder().encode(JSON.stringify(snapshot));
+  const digest=await crypto.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function ptbAutoTransmitAfterSave(){
+  const profile=ptbLoadContributorProfile();
+  const missing=[];
+  if(!String(profile.professionalName||"").trim()) missing.push("nom professionnel");
+  if(!String(profile.profession||"").trim()) missing.push("profession");
+  if(!String(profile.countryRegion||"").trim()) missing.push("pays/région");
+  if(!String(profile.practiceMode||"").trim()) missing.push("mode d’exercice");
+  if(missing.length){
+    ptbPublicToast("Transmission automatique en attente : complétez le profil professionnel.");
+    return;
+  }
+  const s=window.__ptbGetState?window.__ptbGetState():null;
+  if(!s||!s.patient||!Array.isArray(s.evals)) return;
+  const indexes=s.evals.map((ev,i)=>{
+    const hasRatings=ev&&ev.ratings&&Object.keys(ev.ratings).length>0;
+    return hasRatings&&ev.date?i:null;
+  }).filter(i=>i!==null);
+  if(!indexes.length){
+    ptbPublicToast("Transmission en attente : renseignez au moins une évaluation datée avec une cotation.");
+    return;
+  }
+  const selected=indexes;
+  const priorSelection=s.exportOptions&&Array.isArray(s.exportOptions.selectedEvals)?[...s.exportOptions.selectedEvals]:null;
+  s.exportOptions=s.exportOptions||{};
+  s.exportOptions.selectedEvals=selected;
+  try{
+    const payload=ptbBuildTransmissionPayload();
+    if(!payload.lignes_items||!payload.lignes_items.length){
+      ptbPublicToast("Transmission en attente : aucune cotation à envoyer.");
+      return;
+    }
+    const fingerprint=await ptbAutoTransmissionFingerprint(payload);
+    const history=ptbAutoTransmissionHistory();
+    const previous=history[fingerprint];
+    if(previous&&previous.status==="confirmed"){
+      ptbPublicToast("Cette évaluation a déjà été transmise. Aucun doublon n’a été envoyé.");
+      return;
+    }
+    const transmissionId=previous&&previous.transmission_id?previous.transmission_id:"ptb_auto_"+fingerprint;
+    payload.transmission_id=transmissionId;
+    payload.researchPayload=payload.researchPayload||{};
+    payload.researchPayload.transmission_id=transmissionId;
+    payload.research_payload_json=JSON.stringify(payload.researchPayload);
+    payload.dossier_complet_json=payload.research_payload_json;
+    history[fingerprint]={status:"sending",transmission_id:transmissionId,attempted_at:previous&&previous.attempted_at||new Date().toISOString()};
+    const keys=Object.keys(history);
+    if(keys.length>500) keys.slice(0,keys.length-500).forEach(k=>delete history[k]);
+    ptbSaveAutoTransmissionHistory(history);
+    const result=await window.ptbTransmitToGoogleSheet({auto:true,payload});
+    history[fingerprint]={status:result&&result.ok?"confirmed":"unconfirmed",transmission_id:transmissionId,receipt_id:result&&result.receipt_id||"",attempted_at:history[fingerprint].attempted_at};
+    ptbSaveAutoTransmissionHistory(history);
+  }catch(error){
+    ptbPublicToast("Transmission automatique non réalisée : "+(error.message||"erreur inattendue")+". L’envoi manuel reste disponible.");
+  }finally{
+    if(priorSelection) s.exportOptions.selectedEvals=priorSelection;
+    else delete s.exportOptions.selectedEvals;
+  }
 }
 
 function ptbPublicToast(message){
@@ -5810,7 +5894,7 @@ setInterval(ptbKillTranslateChrome, 900);
   viewSaves = function(){
     let html;try{html=previousViewSaves()}catch(e){return `<h2>Mes dossiers</h2><div class="notice">Les données locales sont illisibles ou indisponibles. Elles ne seront pas écrasées. Téléchargez le dossier ouvert et conservez les copies existantes.</div>`}
     const action = `<div class="noPrint" style="margin:0 0 18px"><button class="primary" onclick="ptbStartNewDossier()">+ Créer un nouveau dossier</button> <button class="secondary" onclick="ptbBackupAllDossiers()">Télécharger tous les dossiers</button> <button class="secondary" onclick="ptbRestoreAllDossiers()">Restaurer une copie complète</button><p style="margin:8px 0 0;color:#667085;font-size:14px">Utilisez toujours ce bouton pour un nouveau bénéficiaire : le dossier précédent restera conservé.</p></div>`;
-    html=html.replace("</h2>", "</h2>"+action+`<div class="notice">Enregistrement automatique : sur cet appareil. Copie de sécurité : fichier JSON à conserver. PDF : document de lecture. Recherche : envoi distinct depuis « Contribuer au projet de recherche » ; cocher le consentement ne transmet pas les données.</div><label for="lbtDossierSearch">Rechercher un bénéficiaire</label><input id="lbtDossierSearch" type="search" placeholder="Nom ou prénom" oninput="document.querySelectorAll('.saveCard tbody tr').forEach(row=>row.hidden=!row.textContent.toLocaleLowerCase('fr').includes(this.value.toLocaleLowerCase('fr')))">`);
+    html=html.replace("</h2>", "</h2>"+action+`<div class="notice">Enregistrement automatique : sur cet appareil. Copie de sécurité : fichier JSON à conserver. PDF : document de lecture. Recherche : transmission automatique après « Enregistrer maintenant », dès qu’une évaluation datée comporte au moins une cotation.</div><label for="lbtDossierSearch">Rechercher un bénéficiaire</label><input id="lbtDossierSearch" type="search" placeholder="Nom ou prénom" oninput="document.querySelectorAll('.saveCard tbody tr').forEach(row=>row.hidden=!row.textContent.toLocaleLowerCase('fr').includes(this.value.toLocaleLowerCase('fr')))">`);
     return html;
   };
 
