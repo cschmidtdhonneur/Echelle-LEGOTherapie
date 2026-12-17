@@ -46,11 +46,18 @@ function doPost(e) {
     const receiptId = "R-" + transmissionId;
     const existingRow = findTransmissionRow_(summarySheet, transmissionId);
     if (existingRow) {
+      const expectedItems = payload.lignes_items || [];
+      const actualItems = countItemsForTransmission_(itemSheet, transmissionId);
+      if (actualItems !== expectedItems.length) {
+        removeItemsForTransmission_(itemSheet, transmissionId);
+        appendItemRows_(itemSheet, itemHeaders, payload, transmissionId);
+      }
       return receipt_({
         ok: true,
         transmission_id: transmissionId,
         receipt_id: receiptId,
-        duplicate: true
+        duplicate: true,
+        repaired_items: actualItems !== expectedItems.length
       });
     }
 
@@ -128,24 +135,7 @@ function doPost(e) {
       payload.dossier_complet_json || ""
     ]);
 
-    const itemRows = (payload.lignes_items || []).map(item => [
-      payload.date_transmission || "",
-      transmissionId,
-      payload.patient_nom || "",
-      payload.mode || "",
-      item.evaluation_numero || "",
-      item.date_evaluation || "",
-      item.nombre_seances_depuis_precedente || "",
-      item.domaine || "",
-      item.code_item || "",
-      item.item || "",
-      item.score || "",
-      item.aide || "",
-      item.commentaire || ""
-    ]);
-    if (itemRows.length) {
-      itemSheet.getRange(itemSheet.getLastRow() + 1, 1, itemRows.length, itemHeaders.length).setValues(itemRows);
-    }
+    appendItemRows_(itemSheet, itemHeaders, payload, transmissionId);
 
     return receipt_({
       ok: true,
@@ -162,6 +152,43 @@ function receipt_(data) {
   return ContentService
     .createTextOutput(JSON.stringify(data))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function appendItemRows_(sheet, headers, payload, transmissionId) {
+  const itemRows = (payload.lignes_items || []).map(item => [
+    payload.date_transmission || "",
+    transmissionId,
+    payload.patient_nom || "",
+    payload.mode || "",
+    item.evaluation_numero || "",
+    item.date_evaluation || "",
+    item.nombre_seances_depuis_precedente || "",
+    item.domaine || "",
+    item.code_item || "",
+    item.item || "",
+    item.score || "",
+    item.aide || "",
+    item.commentaire || ""
+  ]);
+  if (itemRows.length) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, itemRows.length, headers.length).setValues(itemRows);
+  }
+}
+
+function countItemsForTransmission_(sheet, transmissionId) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  return sheet.getRange(2, 2, lastRow - 1, 1).getValues()
+    .filter(row => String(row[0] || "") === transmissionId).length;
+}
+
+function removeItemsForTransmission_(sheet, transmissionId) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return;
+  const ids = sheet.getRange(2, 2, lastRow - 1, 1).getValues();
+  for (let i = ids.length - 1; i >= 0; i--) {
+    if (String(ids[i][0] || "") === transmissionId) sheet.deleteRow(i + 2);
+  }
 }
 
 function findTransmissionRow_(sheet, transmissionId) {
