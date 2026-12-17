@@ -60,7 +60,7 @@ function doPost(e) {
     const items = Array.isArray(payload.lignes_items) ? payload.lignes_items : [];
     const existingRows = readItemRowsForTransmission_(itemSheet, transmissionId);
     const existingByKey = new Map();
-    existingRows.forEach(row => existingByKey.set(itemKey_(row), row.rowNumber));
+    existingRows.forEach(row => existingByKey.set(itemKey_(row.values), row.rowNumber));
 
     const rowsToAdd = [];
     items.forEach(item => {
