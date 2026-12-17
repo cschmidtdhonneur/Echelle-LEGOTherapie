@@ -13,7 +13,7 @@ function doPost(e) {
     const summaryHeaders = [
       "Date transmission","ID transmission","Mode","Evaluations selectionnees",
       "Evaluateur prenom","Evaluateur nom","Evaluateur profession","Evaluateur pays",
-      "Patient nom","Patient naissance","Patient age","Patient sexe","Groupe nom",
+      "Code participant","Patient naissance","Patient age","Patient sexe","Groupe nom",
       "Groupe objectif","Diagnostics","Diagnostic autre","Situation","Temps presence",
       "Notes","Score global export","Eval 1 date","Eval 1 score global","Eval 2 date",
       "Eval 2 score global","Eval 2 seances depuis precedente","Eval 3 date",
@@ -35,7 +35,7 @@ function doPost(e) {
     ];
 
     const itemHeaders = [
-      "Date transmission","ID transmission","Patient nom","Mode","Evaluation numero",
+      "Date transmission","ID transmission","Code participant","Mode","Evaluation numero",
       "Date evaluation","Seances depuis precedente","Domaine","Code item","Item",
       "Score","Aide","Commentaire"
     ];
@@ -70,7 +70,7 @@ function doPost(e) {
       payload.evaluateur_nom || "",
       payload.evaluateur_profession || "",
       payload.evaluateur_pays || "",
-      payload.patient_nom || "",
+      payload.code_participant || payload.patient_nom || "",
       payload.patient_naissance || "",
       payload.patient_age || "",
       payload.patient_sexe || "",
@@ -158,7 +158,7 @@ function appendItemRows_(sheet, headers, payload, transmissionId) {
   const itemRows = (payload.lignes_items || []).map(item => [
     payload.date_transmission || "",
     transmissionId,
-    payload.patient_nom || "",
+    payload.code_participant || payload.patient_nom || "",
     payload.mode || "",
     item.evaluation_numero || "",
     item.date_evaluation || "",
