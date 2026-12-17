@@ -2172,7 +2172,6 @@ function ptbDefaultContributorProfile(){
     countryRegion: "",
     email: "",
     collaborativeConsent: false,
-    automaticTransmission: false,
     professionalId: ""
   };
 }
@@ -2231,8 +2230,7 @@ function ptbContributorProfileCard(){
       <div><label>Mode d’exercice</label><select onchange="ptbSetContributorField('practiceMode', this.value)"><option value="">Sélectionner</option>${practiceOptions.map(opt=>`<option value="${ptbAttr(opt)}" ${profile.practiceMode===opt?'selected':''}>${opt}</option>`).join("")}</select></div>
       <div><label>Email</label><input type="email" value="${ptbAttr(profile.email)}" oninput="ptbSetContributorField('email', this.value)" placeholder="utilisé seulement localement"></div>
       <div><label>Identifiant professionnel transmis</label><input id="professionalContributorId" value="${ptbAttr(profile.professionalId)}" readonly></div>
-      <label class="checkline" style="align-items:center;margin:0"><input type="checkbox" ${profile.collaborativeConsent?'checked':''} onchange="ptbSetContributorField('collaborativeConsent', this.checked)"> Consentement à participer au programme collaboratif</label>
-    <label class="checkline" style="align-items:flex-start;margin:8px 0 0"><input type="checkbox" ${profile.automaticTransmission?'checked':''} onchange="ptbSetContributorField('automaticTransmission', this.checked)"> J’active la transmission automatique vers la feuille de recherche après « Enregistrer maintenant ». Elle se déclenche quand l’évaluation initiale et au moins une réévaluation sont cotées. Je confirme avoir recueilli l’accord requis des personnes concernées.</label>
+      <div class="notice" style="grid-column:1/-1;margin:0">L’envoi automatique vers le programme de recherche s’effectue après « Enregistrer maintenant », dès qu’une évaluation initiale et au moins une réévaluation sont cotées.</div>
     </div>
   </div>`;
 }
@@ -4915,13 +4913,6 @@ window.ptbTransmitToGoogleSheet = function(options){
     render();
     return;
   }
-  if(!contributorProfile.collaborativeConsent){
-    alert("Merci de cocher le consentement au programme collaboratif avant de transmettre les données.");
-    state.view = "info";
-    render();
-    return;
-  }
-
   if(!payload.evaluations_selectionnees.split(",").map(x=>x.trim()).includes("1") || payload.evaluations_selectionnees.split(",").filter(Boolean).length < 2){
     alert("Merci de sélectionner au moins l’évaluation initiale et une réévaluation avant de transmettre les données.");
     return;
@@ -5026,11 +5017,6 @@ async function ptbAutoTransmissionFingerprint(payload){
 }
 async function ptbAutoTransmitAfterSave(){
   const profile=ptbLoadContributorProfile();
-  if(!profile.automaticTransmission) return;
-  if(!profile.collaborativeConsent){
-    ptbPublicToast("Transmission automatique en attente : cochez d’abord le consentement au programme collaboratif.");
-    return;
-  }
   const missing=[];
   if(!String(profile.professionalName||"").trim()) missing.push("nom professionnel");
   if(!String(profile.profession||"").trim()) missing.push("profession");
