@@ -58,10 +58,6 @@
     const copy = serializeCurrentState();
     delete copy.wixBackup;
     status('Enregistrement sur votre espace membre en cours…');
-    // Uniquement sur clic explicite, jamais lors de la synchronisation Wix.
-    if (typeof ptbAutoTransmitAfterSave === 'function') {
-      void ptbAutoTransmitAfterSave(repair).catch(() => showSaveToast('Envoi Google Sheets non confirmé.'));
-    }
     updateSaveStatus('Sur cet appareil : enregistré · Espace membre : en cours…');
     const result = await request('SAVE', { memberId, dossierId, revision, payload: { state: copy } });
     if (!result?.ok) {
@@ -191,6 +187,10 @@
   saveLocal = function (repair = false) {
     try { localSave(); } catch (error) { updateSaveStatus(error.message); showSaveToast(error.message); return; }
     updateSaveStatus('Sur cet appareil : enregistré · Espace membre : en cours…');
+    // Uniquement sur clic explicite, jamais lors de la synchronisation Wix.
+    if (typeof ptbAutoTransmitAfterSave === 'function') {
+      void ptbAutoTransmitAfterSave(repair).catch(() => showSaveToast('Envoi Google Sheets non confirmé.'));
+    }
     if (busy) { queuedFile = state.fileId; return; }
     run(() => save());
   };
