@@ -2543,7 +2543,7 @@ document.addEventListener("keydown", e => { if(e.key === "Escape") closeMobileMe
 window.addEventListener("pagehide",()=>{if(window.ptbDraftSaveTimer)ptbAutosaveDraft()});
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>setTimeout(ptbRecoverLocalDraft,250));
 else setTimeout(ptbRecoverLocalDraft,250);
-function headerActions(){return `<div class="actions noPrint"><button class="primary" onclick="saveLocal()">Enregistrer maintenant</button><button class="secondary" onclick="newFromCurrent()">Nouvelle évaluation vierge</button><button class="secondary" onclick="state.view='export'; render()">Préparer l’export</button></div><details class="noPrint" style="flex-basis:100%;width:100%;padding:8px" data-ptb-repair><summary style="cursor:pointer;color:#005764;font-weight:700">Réparer une synthèse</summary>
+function headerActions(){return `<div class="actions noPrint"><button class="primary" onclick="saveLocal()">Enregistrer maintenant</button><button class="secondary" onclick="newFromCurrent()">Nouvelle évaluation vierge</button><button class="secondary" onclick="state.view='export'; render()">Préparer l’export</button></div><p data-sheet-status role="status" class="noPrint"></p><details class="noPrint" style="flex-basis:100%;width:100%;padding:8px" data-ptb-repair><summary style="cursor:pointer;color:#005764;font-weight:700">Réparer une synthèse</summary>
 <form onsubmit="event.preventDefault();ptbRepairForm(this)" style="padding:12px 0">
 <label>Référence de réparation<input name="reference" required autocomplete="off" spellcheck="false" placeholder="Saisir ou coller la référence"></label>
 <button type="submit" class="secondary">Vérifier et renvoyer</button>
@@ -3108,7 +3108,7 @@ function viewEval(){const e=activeE(),sc=scoreEval(e),d=domains()[state.activeDo
   <div class="quickAction" onclick="nav('summary')" style="cursor:pointer"><span class="quickIcon">↗</span><div>Évolution<br><small>Comparer les évaluations</small></div></div>
   <div class="quickAction" onclick="nav('export')" style="cursor:pointer"><span class="quickIcon">↓</span><div>Exporter PDF<br><small>Famille / Pro / Synthétique</small></div></div>
 </div>
-${sessionNarrativeEditor()}${domainTabs()}${evalCotationToolbar(ds,d)}<div class="card"><h3>${d.name}</h3><div class="scorebar"><span style="width:${ds.pct}%"></span></div><p><b>${ds.score}/${ds.max||0}</b> · ${ds.rated?ds.pct+"% · "+level(ds.pct):"Données insuffisantes pour interprétation"} · ${ds.rated||0} item${(ds.rated||0)>1?"s":""} coté${(ds.rated||0)>1?"s":""} · NC : ${ds.nc}</p><p style="margin-top:6px;color:#667085">Le pourcentage est calculé uniquement sur les items cotés de 1 à 6. Les items NC ou non renseignés ne font pas baisser le score.</p></div>${warning}${rows}${domainNarrativeEditor()}${headerActions()}`}
+${sessionNarrativeEditor()}${domainTabs()}${evalCotationToolbar(ds,d)}<div class="actions noPrint"><button class="primary" onclick="saveLocal()">Enregistrer ce domaine</button><small>Envoie à Google Sheets toutes les cotations de cette évaluation et met à jour sa synthèse.</small><span role="status" data-sheet-status></span></div><div class="card"><h3>${d.name}</h3><div class="scorebar"><span style="width:${ds.pct}%"></span></div><p><b>${ds.score}/${ds.max||0}</b> · ${ds.rated?ds.pct+"% · "+level(ds.pct):"Données insuffisantes pour interprétation"} · ${ds.rated||0} item${(ds.rated||0)>1?"s":""} coté${(ds.rated||0)>1?"s":""} · NC : ${ds.nc}</p><p style="margin-top:6px;color:#667085">Le pourcentage est calculé uniquement sur les items cotés de 1 à 6. Les items NC ou non renseignés ne font pas baisser le score.</p></div>${warning}${rows}${domainNarrativeEditor()}${headerActions()}`}
 function viewGoals(){
   const th=topAndLow(activeE()), sugg=suggestionsByDomain(activeE());
   const base = `<h2>Objectifs de séance – Évaluation ${state.activeEval+1}</h2>${pageVisualHero("goals")}${pageIntro("Aide à la priorisation", "L’outil propose une lecture clinique et des objectifs SMART à partir des domaines renseignés. L’évaluateur garde toujours la main sur le choix final des objectifs.", "◎")}${evalTabs()}`;
@@ -4671,12 +4671,12 @@ function ptbBuildResearchPayload(state, evalIndexes, rows, allEvalScores){
   };
 }
 
-function ptbBuildTransmissionPayload(){
+function ptbBuildTransmissionPayload(selected){
   const state = window.__ptbGetState ? window.__ptbGetState() : null;
   if(!state || !state.patient) throw new Error("Aucun dossier charge.");
   const p = state.patient || {};
   const studyCode = ensureStudyCode();
-  const evalIndexes = ptbActiveTransmissionEvalIndexes();
+  const evalIndexes = selected || ptbActiveTransmissionEvalIndexes();
   const rows = [];
   evalIndexes.forEach(evalIndex => {
     const evaluation = state.evals[evalIndex];
@@ -5037,8 +5037,12 @@ async function ptbRepairForm(form){
   }catch(e){report("Envoi non confirmé. "+e.message);}
   finally{button.disabled=false;}
 }
+let ptbSheetSending=false;
 async function ptbAutoTransmitAfterSave(repair=false){
-  const report=repair?.report || ptbPublicToast;
+  const report=repair?.report || function(message){
+    document.querySelectorAll('[data-sheet-status]').forEach(el=>el.textContent=message);
+    ptbPublicToast(message);
+  };
   const profile=ptbLoadContributorProfile();
   const missing=[];
   if(!String(profile.professionalName||"").trim()) missing.push("nom professionnel");
@@ -5052,27 +5056,23 @@ async function ptbAutoTransmitAfterSave(repair=false){
   }
   const s=window.__ptbGetState?window.__ptbGetState():null;
   if(!s||!s.patient||!Array.isArray(s.evals)) return report("Ouvrez le dossier enregistré.");
-  const indexes=s.evals.map((ev,i)=>{
-    const hasRatings=ev&&ev.ratings&&Object.keys(ev.ratings).length>0;
-    return hasRatings&&ev.date?i:null;
-  }).filter(i=>i!==null);
-  if(!indexes.length){
-    report("Transmission en attente : renseignez au moins une évaluation datée avec une cotation.");
-    return;
-  }
-  const selected=indexes;
-  const priorSelection=s.exportOptions&&Array.isArray(s.exportOptions.selectedEvals)?[...s.exportOptions.selectedEvals]:null;
-  s.exportOptions=s.exportOptions||{};
-  s.exportOptions.selectedEvals=selected;
+  const selected=repair ? s.evals.flatMap((ev,i)=>ev?.date && Object.keys(ev.ratings||{}).length ? [i] : []) : [s.activeEval||0];
+  if(!selected.length) return report("Aucune évaluation datée et cotée à reprendre.");
+  if(ptbSheetSending) return report("Envoi en cours. Enregistrez vos dernières modifications après confirmation.");
+  ptbSheetSending=true;
   try{
-    const payload=ptbBuildTransmissionPayload();
+    report("Google Sheets · Vérification en cours…");
+    const payload=ptbBuildTransmissionPayload(selected);
+    const identity=JSON.stringify([s.fileId,payload.code_participant,payload.mode,selected]);
     if(!payload.lignes_items||!payload.lignes_items.length){
       report("Transmission en attente : aucune cotation à envoyer.");
       return;
     }
     const fingerprint=await ptbAutoTransmissionFingerprint(payload);
     const history=ptbAutoTransmissionHistory();
-    const previous=history[fingerprint];
+    const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(identity));
+    const key="eval_"+Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+    const previous=history[key] || history[fingerprint];
     let recoveryId="";
     if(repair){
       const match=/^(?:ptb_)?([0-9]{13}):?([a-f0-9]{12}|[a-f0-9]{64})$/i.exec(repair.token);
@@ -5082,29 +5082,24 @@ async function ptbAutoTransmitAfterSave(repair=false){
       if(!digest.startsWith(match[2].toLowerCase())) return report("Le code participant ou les cotations ne correspondent pas à cette référence. Aucun envoi.");
       report("Correspondance vérifiée. Envoi en cours…");
     }
-    if(!recoveryId&&previous&&previous.status==="confirmed"&&previous.summary_written===true){
-      report("Cette évaluation a déjà été transmise. Aucun doublon n’a été envoyé.");
-      return;
-    }
-    const transmissionId=recoveryId||(previous&&previous.transmission_id?previous.transmission_id:"ptb_auto_"+fingerprint);
+    const transmissionId=recoveryId || previous?.transmission_id || "ptb_auto_"+key;
     payload.transmission_id=transmissionId;
     payload.researchPayload=payload.researchPayload||{};
     payload.researchPayload.transmission_id=transmissionId;
     payload.research_payload_json=JSON.stringify(payload.researchPayload);
     payload.dossier_complet_json=payload.research_payload_json;
-    history[fingerprint]={status:"sending",transmission_id:transmissionId,attempted_at:previous&&previous.attempted_at||new Date().toISOString()};
+    history[key]={status:"sending",transmission_id:transmissionId,attempted_at:previous&&previous.attempted_at||new Date().toISOString()};
     const keys=Object.keys(history);
     if(keys.length>500) keys.slice(0,keys.length-500).forEach(k=>delete history[k]);
     ptbSaveAutoTransmissionHistory(history);
     const result=await window.ptbTransmitToGoogleSheet({auto:true,payload});
-    if(repair) report(result?.ok && result.summary_written===true ? "Réception confirmée pour "+transmissionId : "Réception non confirmée. "+(result?.error||"Vérifiez le profil professionnel."));
-    history[fingerprint]={status:result&&result.ok?"confirmed":"unconfirmed",summary_written:!!(result&&result.summary_written),transmission_id:transmissionId,receipt_id:result&&result.receipt_id||"",attempted_at:history[fingerprint].attempted_at};
+    report(result?.ok && result.summary_written===true ? "Réception confirmée pour "+transmissionId : "Réception non confirmée. "+(result?.error||"Vérifiez le profil professionnel."));
+    history[key]={status:result&&result.ok?"confirmed":"unconfirmed",summary_written:!!(result&&result.summary_written),transmission_id:transmissionId,receipt_id:result&&result.receipt_id||"",attempted_at:history[key].attempted_at};
     ptbSaveAutoTransmissionHistory(history);
   }catch(error){
     report("Transmission automatique non réalisée : "+(error.message||"erreur inattendue")+". L’envoi manuel reste disponible.");
   }finally{
-    if(priorSelection) s.exportOptions.selectedEvals=priorSelection;
-    else delete s.exportOptions.selectedEvals;
+    ptbSheetSending=false;
   }
 }
 
