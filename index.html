@@ -1959,7 +1959,7 @@ body{top:0!important}
     <span class="chipIcon"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
     <div><b id="saveStatusText">Stockage non vérifié</b><small>Aujourd’hui</small></div>
   </div>
-  <button class="manualSaveBtn" onclick="saveLocal(event.shiftKey)">
+  <button class="manualSaveBtn" onclick="saveLocal()">
     <span><svg viewBox="0 0 24 24"><path d="M5 4h12l2 2v14H5z"/><path d="M8 4v6h8V4"/><path d="M8 20v-6h8v6"/></svg></span> Enregistrer maintenant
   </button>
   <div class="evaluatorChip">
@@ -2543,7 +2543,11 @@ document.addEventListener("keydown", e => { if(e.key === "Escape") closeMobileMe
 window.addEventListener("pagehide",()=>{if(window.ptbDraftSaveTimer)ptbAutosaveDraft()});
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>setTimeout(ptbRecoverLocalDraft,250));
 else setTimeout(ptbRecoverLocalDraft,250);
-function headerActions(){return `<div class="actions noPrint"><button class="primary" onclick="saveLocal(event.shiftKey)">Enregistrer maintenant</button><button class="secondary" onclick="newFromCurrent()">Nouvelle évaluation vierge</button><button class="secondary" onclick="state.view='export'; render()">Préparer l’export</button></div>`}
+function headerActions(){return `<div class="actions noPrint"><button class="primary" onclick="saveLocal()">Enregistrer maintenant</button><button class="secondary" onclick="newFromCurrent()">Nouvelle évaluation vierge</button><button class="secondary" onclick="state.view='export'; render()">Préparer l’export</button></div><details class="noPrint" style="flex-basis:100%;width:100%;padding:8px" data-ptb-repair><summary style="cursor:pointer;color:#005764;font-weight:700">Réparer une synthèse</summary>
+<form onsubmit="event.preventDefault();ptbRepairForm(this)" style="padding:12px 0">
+<label>Référence de réparation<input name="reference" required autocomplete="off" spellcheck="false" placeholder="Saisir ou coller la référence"></label>
+<button type="submit" class="secondary">Vérifier et renvoyer</button>
+<p role="status" style="color:#004953;overflow-wrap:anywhere">Seule une évaluation correspondant à la référence sera envoyée.</p></form></details>`}
 function evalTabs(){return `<div class="evalTabs noPrint">`+state.evals.map((e,i)=>`<div class="evalTab ${i===state.activeEval?'active':''}" onclick="state.activeEval=${i};lastSessionItem=null;render()"><b>Évaluation ${i+1}</b><input type="date" value="${e.date||""}" onclick="event.stopPropagation()" oninput="state.evals[${i}].date=this.value;render({preserveScroll:true})"><small>${i>0 && e.sessionsSincePrevious ? e.sessionsSincePrevious+" séance(s)" : e.date ? "Date modifiable" : "Non renseignée"}</small></div>`).join("")+`</div>`}
 function sessionsSincePreviousCard(){
   const e = activeE();
@@ -3984,14 +3988,14 @@ if(typeof viewSaves === "function"){
     if(!saves.length){
       return `<h2>Mes dossiers</h2>${typeof pageIntro==="function" ? pageIntro("Sauvegardes locales", "Les dossiers sont enregistrés automatiquement sur cet appareil et ce navigateur. Sur iPad ou Safari, il est recommandé de télécharger une copie du dossier pour éviter toute perte si le navigateur nettoie ses données.", "▣") : ""}
       <div class="exportTopActions noPrint" style="margin:0 0 18px">
-        <button class="primary" onclick="saveLocal(event.shiftKey)">Enregistrer maintenant</button>
+        <button class="primary" onclick="saveLocal()">Enregistrer maintenant</button>
         <button class="secondary" onclick="ptbImportJSON()">Importer un dossier</button>
       </div>
       <div class="notice">Aucune sauvegarde locale pour l’instant. Dès que vous commencerez à remplir une évaluation, le dossier sera sauvegardé automatiquement ici. Pour un suivi important, utilisez aussi le bouton “Dossier” en haut de page afin de télécharger une copie de sécurité.</div>`;
     }
     return `<h2>Mes dossiers</h2>${typeof pageIntro==="function" ? pageIntro("Sauvegardes locales", "Les dossiers sont enregistrés automatiquement sur cet appareil et ce navigateur. Pour sécuriser un suivi, téléchargez aussi une copie du dossier, surtout sur iPad ou Safari.", "▣") : ""}
     <div class="exportTopActions noPrint" style="margin:0 0 18px">
-      <button class="primary" onclick="saveLocal(event.shiftKey)">Enregistrer maintenant</button>
+      <button class="primary" onclick="saveLocal()">Enregistrer maintenant</button>
       <button class="secondary" onclick="ptbExportJSON()">Télécharger le dossier ouvert</button>
       <button class="secondary" onclick="ptbImportJSON()">Importer un dossier</button>
     </div>
@@ -5022,25 +5026,38 @@ async function ptbRecoveryDigest(id, payload){
   const hash=await crypto.subtle.digest("SHA-256",bytes);
   return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
 }
+async function ptbRepairForm(form){
+  const button=form.querySelector('button');
+  if(button.disabled) return;
+  const report=msg=>{ form.querySelector('[role=status]').textContent=msg; };
+  button.disabled=true;
+  report("Vérification en cours…");
+  try{
+    await ptbAutoTransmitAfterSave({token:form.elements.reference.value.replace(/\s/g,""),report});
+  }catch(e){report("Envoi non confirmé. "+e.message);}
+  finally{button.disabled=false;}
+}
 async function ptbAutoTransmitAfterSave(repair=false){
+  const report=repair?.report || ptbPublicToast;
   const profile=ptbLoadContributorProfile();
   const missing=[];
   if(!String(profile.professionalName||"").trim()) missing.push("nom professionnel");
   if(!String(profile.profession||"").trim()) missing.push("profession");
   if(!String(profile.countryRegion||"").trim()) missing.push("pays/région");
   if(!String(profile.practiceMode||"").trim()) missing.push("mode d’exercice");
+  if(!profile.professionalId) missing.push("identifiant professionnel");
   if(missing.length){
-    ptbPublicToast("Transmission automatique en attente : complétez le profil professionnel.");
+    report("Profil professionnel à compléter : "+missing.join(", ")+". Aucun envoi.");
     return;
   }
   const s=window.__ptbGetState?window.__ptbGetState():null;
-  if(!s||!s.patient||!Array.isArray(s.evals)) return;
+  if(!s||!s.patient||!Array.isArray(s.evals)) return report("Ouvrez le dossier enregistré.");
   const indexes=s.evals.map((ev,i)=>{
     const hasRatings=ev&&ev.ratings&&Object.keys(ev.ratings).length>0;
     return hasRatings&&ev.date?i:null;
   }).filter(i=>i!==null);
   if(!indexes.length){
-    ptbPublicToast("Transmission en attente : renseignez au moins une évaluation datée avec une cotation.");
+    report("Transmission en attente : renseignez au moins une évaluation datée avec une cotation.");
     return;
   }
   const selected=indexes;
@@ -5050,25 +5067,23 @@ async function ptbAutoTransmitAfterSave(repair=false){
   try{
     const payload=ptbBuildTransmissionPayload();
     if(!payload.lignes_items||!payload.lignes_items.length){
-      ptbPublicToast("Transmission en attente : aucune cotation à envoyer.");
+      report("Transmission en attente : aucune cotation à envoyer.");
       return;
     }
     const fingerprint=await ptbAutoTransmissionFingerprint(payload);
     const history=ptbAutoTransmissionHistory();
     const previous=history[fingerprint];
     let recoveryId="";
-    if(repair===true){
-      const token=prompt("Reprise d’une synthèse manquante. Collez la référence de réparation correspondant aux cotations déjà reçues. Annuler pour ne rien envoyer.");
-      if(!token) return;
-      const match=/^(ptb_[0-9]+):([a-f0-9]{64})$/.exec(token.trim());
-      if(!match || await ptbRecoveryDigest(match[1],payload)!==match[2]){
-        alert("La référence ne correspond pas au participant ou aux cotations. Aucun envoi effectué.");
-        return;
-      }
-      recoveryId=match[1];
+    if(repair){
+      const match=/^(?:ptb_)?([0-9]{13}):?([a-f0-9]{12}|[a-f0-9]{64})$/i.exec(repair.token);
+      if(!match) return report("Référence invalide. Vérifiez les chiffres et les lettres.");
+      recoveryId="ptb_"+match[1];
+      const digest=await ptbRecoveryDigest(recoveryId,payload);
+      if(!digest.startsWith(match[2].toLowerCase())) return report("Le code participant ou les cotations ne correspondent pas à cette référence. Aucun envoi.");
+      report("Correspondance vérifiée. Envoi en cours…");
     }
     if(!recoveryId&&previous&&previous.status==="confirmed"&&previous.summary_written===true){
-      ptbPublicToast("Cette évaluation a déjà été transmise. Aucun doublon n’a été envoyé.");
+      report("Cette évaluation a déjà été transmise. Aucun doublon n’a été envoyé.");
       return;
     }
     const transmissionId=recoveryId||(previous&&previous.transmission_id?previous.transmission_id:"ptb_auto_"+fingerprint);
@@ -5082,10 +5097,11 @@ async function ptbAutoTransmitAfterSave(repair=false){
     if(keys.length>500) keys.slice(0,keys.length-500).forEach(k=>delete history[k]);
     ptbSaveAutoTransmissionHistory(history);
     const result=await window.ptbTransmitToGoogleSheet({auto:true,payload});
+    if(repair) report(result?.ok && result.summary_written===true ? "Réception confirmée pour "+transmissionId : "Réception non confirmée. "+(result?.error||"Vérifiez le profil professionnel."));
     history[fingerprint]={status:result&&result.ok?"confirmed":"unconfirmed",summary_written:!!(result&&result.summary_written),transmission_id:transmissionId,receipt_id:result&&result.receipt_id||"",attempted_at:history[fingerprint].attempted_at};
     ptbSaveAutoTransmissionHistory(history);
   }catch(error){
-    ptbPublicToast("Transmission automatique non réalisée : "+(error.message||"erreur inattendue")+". L’envoi manuel reste disponible.");
+    report("Transmission automatique non réalisée : "+(error.message||"erreur inattendue")+". L’envoi manuel reste disponible.");
   }finally{
     if(priorSelection) s.exportOptions.selectedEvals=priorSelection;
     else delete s.exportOptions.selectedEvals;
@@ -5480,7 +5496,7 @@ function ptbPublicToast(message){
         <span class="chipIcon"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
         <div><b id="saveStatusText2">Sauvegarde active</b></div>
       </div>
-      <button class="manualSaveBtn" style="height:44px" onclick="saveLocal(event.shiftKey)">
+      <button class="manualSaveBtn" style="height:44px" onclick="saveLocal()">
         <span><svg viewBox="0 0 24 24"><path d="M5 4h12l2 2v14H5z"/><path d="M8 4v6h8V4"/><path d="M8 20v-6h8v6"/></svg></span>
         Enregistrer
       </button>
