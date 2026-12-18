@@ -2945,7 +2945,7 @@ function updatePremiumIdentity(){
 }
 
 function viewHome(){
-const contributionStats = typeof ptbContributionStats === "function" ? ptbContributionStats() : {evaluationCount:0,sentCount:0,contributionRate:0};
+const contributionStats = typeof ptbContributionStats === "function" ? ptbContributionStats() : {evaluationCount:0,sentCount:0,transmissionCount:0};
 return `<section class="homeHeroStudio">
   <div class="homeHeroCopy">
     <div class="eyebrow">Échelle clinique LEGO® Thérapie</div>
@@ -2968,7 +2968,7 @@ return `<section class="homeHeroStudio">
   <div class="summaryGrid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:16px">
     <div class="summaryTile"><span>Évaluations réalisées</span><b>${contributionStats.evaluationCount}</b><small>Dossiers locaux</small></div>
     <div class="summaryTile"><span>Évaluations partagées</span><b>${contributionStats.sentCount}</b><small>Projet de recherche</small></div>
-    <div class="summaryTile"><span>Taux de contribution</span><b>${contributionStats.contributionRate}%</b><small>Partagées / réalisées</small></div>
+    <div class="summaryTile"><span>Envois volontaires</span><b>${contributionStats.transmissionCount}</b><small>Réception confirmée</small></div>
   </div>
 </section>
 <section class="homeSplitStudio">
@@ -3133,19 +3133,13 @@ function filterSavedPatients(query){const normalized=String(query||"").trim().to
 function ptbSavedContributionFiles(){
   try{return JSON.parse(localStorage.getItem("ptb_patient_files")||"[]")}catch(e){return []}
 }
-function ptbSentContributionRecords(){
-  try{return JSON.parse(localStorage.getItem("ptb_contribution_transmissions")||"[]").filter(x=>x.receipt_status==="confirmed")}catch(e){return []}
+// Avant la séparation, les sauvegardes portaient le préfixe ptb_auto_.
+function ptbIsVoluntary(record){
+  return record?.origin === "voluntary" ||
+    (!record?.origin && /^ptb_\d+$/.test(record?.transmission_id || ""));
 }
-function ptbScoreSavedEval(savedState, evaluation){
-  const current = state;
-  try{
-    state = savedState;
-    return scoreEval(evaluation);
-  }catch(e){
-    return {pct:0, max:0, domains:[]};
-  }finally{
-    state = current;
-  }
+function ptbSentContributionRecords(){
+  try{return JSON.parse(localStorage.getItem("ptb_contribution_transmissions")||"[]").filter(x=>ptbIsVoluntary(x) && x.receipt_status==="confirmed")}catch(e){return []}
 }
 function ptbContributionStats(){
   const saves = ptbSavedContributionFiles();
@@ -3158,30 +3152,37 @@ function ptbContributionStats(){
   let evolutionTotal = 0;
   let evolutionN = 0;
 
-  saves.forEach(entry => {
-    const st = entry.state || {};
-    const p = st.patient || {};
-    const key = p.studyCode || entry.patientKey || entry.id;
-    if(key) beneficiaryKeys.add(key);
-    const evalScores = [];
-    (st.evals || []).forEach(ev => {
-      const hasRatings = ev && ev.ratings && Object.keys(ev.ratings).length > 0;
-      if(!hasRatings) return;
-      evaluationCount++;
-      const sc = ptbScoreSavedEval(st, ev);
-      if(sc.max) evalScores.push(sc.pct);
-      (sc.domains || []).forEach(d => {
-        if(d.max > 0) {
-          domainCounts[d.name] = (domainCounts[d.name] || 0) + 1;
-          workedDomains.add(d.name);
-        }
-      });
-    });
-    if(evalScores.length >= 2){
-      evolutionTotal += evalScores[evalScores.length - 1] - evalScores[0];
+  // Conserver la dernière participation par bénéficiaire et numéro d’évaluation.
+  // Une modification du dossier local ne doit jamais modifier ces indicateurs.
+  const shared=new Map();
+  for(const entry of sent){
+    const code=entry.code_participant;
+    if(!code) continue;
+    beneficiaryKeys.add(code);
+    if(!shared.has(code)) shared.set(code,new Map());
+    const evaluations=shared.get(code);
+    for(const sc of entry.sharedStats || []){
+      if(!evaluations.has(sc.number)) evaluations.set(sc.number,sc);
+    }
+  }
+  for(const evaluations of shared.values()){
+    const scores=[];
+    for(const sc of [...evaluations.values()].sort((a,b)=>a.number-b.number)){
+      for(const name of sc.domains){
+        domainCounts[name]=(domainCounts[name]||0)+1;
+        workedDomains.add(name);
+      }
+      if(sc.domains.length && Number.isFinite(sc.pct)) scores.push(sc.pct);
+    }
+    if(scores.length>=2){
+      evolutionTotal+=scores[scores.length-1]-scores[0];
       evolutionN++;
     }
-  });
+  }
+  // Total local distinct, réservé aux statistiques d’activité sur cet appareil.
+  for(const entry of saves){
+    evaluationCount+=(entry.state?.evals||[]).filter(ev=>Object.keys(ev?.ratings||{}).length).length;
+  }
 
   const topDomains = Object.entries(domainCounts)
     .sort((a,b)=>b[1]-a[1])
@@ -3189,14 +3190,12 @@ function ptbContributionStats(){
     .map(([name,count]) => ({name,count}));
 
   return {
-    savedCount:saves.length,
     evaluationCount,
     sentCount:sentEvaluationCount,
-    contributionRate:evaluationCount ? Math.min(100, Math.round(sentEvaluationCount / evaluationCount * 100)) : 0,
     transmissionCount:sent.length,
     beneficiaryCount:beneficiaryKeys.size,
     domainWorkedCount:workedDomains.size,
-    averageEvaluationsPerBeneficiary:beneficiaryKeys.size ? Math.round((evaluationCount / beneficiaryKeys.size) * 10) / 10 : 0,
+    averageEvaluationsPerBeneficiary:beneficiaryKeys.size ? Math.round((sentEvaluationCount / beneficiaryKeys.size) * 10) / 10 : 0,
     topDomains,
     averageEvolution:evolutionN ? Math.round(evolutionTotal / evolutionN) : "",
     comparedBeneficiaries:evolutionN,
@@ -3204,7 +3203,7 @@ function ptbContributionStats(){
   };
 }
 function ptbContributionDomainList(stats){
-  if(!stats.topDomains.length) return `<div class="notice">Aucun domaine travaillé pour l’instant.</div>`;
+  if(!stats.topDomains.length) return `<div class="notice">Aucun détail de domaine disponible pour les contributions confirmées.</div>`;
   const max = Math.max(...stats.topDomains.map(d=>d.count), 1);
   return `<div class="chartWrap"><h3 class="chartTitle">Domaines les plus travaillés</h3>`+
     stats.topDomains.map(d=>`<div class="barLine"><div class="barLabel">${d.name}</div><div class="barTrack"><div class="barFill" style="width:${Math.round(d.count/max*100)}%;background:${domainColor(d.name)}"></div></div><div class="barPct">${d.count}</div></div>`).join("")+
@@ -3331,12 +3330,16 @@ function ptbContributionActions(stats){
 }
 function viewContributions(){
   const stats = ptbContributionStats();
+  if(!stats.sentCount) return `<section class="card"><h2>Mes contributions</h2>
+    <p>Aucune participation volontaire confirmée pour le moment.</p>
+    <p>Les sauvegardes envoyées à Google Sheets restent distinctes de votre participation au projet collaboratif.</p>
+    <button class="secondary" onclick="nav('project')">Découvrir le projet collaboratif</button></section>`;
   const evo = stats.averageEvolution === "" ? "–" : (stats.averageEvolution > 0 ? "+" : "") + stats.averageEvolution + " pts";
   return `<section class="contributionHero">
     <div class="contributionHeroText">
       <div class="eyebrow">Projet collaboratif</div>
       <h2>Ma contribution à la recherche</h2>
-      <p>Chaque évaluation partagée contribue à faire progresser les connaissances sur la LEGO® Thérapie.</p>
+      <p>Seules les participations volontaires confirmées comptent pour votre progression. Les sauvegardes automatiques sont exclues.</p>
       <div class="contributionMessage"><span class="quickIcon">✓</span><span>${ptbContributionMessage()}</span></div>
     </div>
     ${ptbContributionBadgeCard(stats)}
@@ -3346,9 +3349,8 @@ function viewContributions(){
     ${ptbContributionBadgesList(stats)}
   </section>
   <section class="contributionStatsGrid">
-    <div class="contributionStatCard"><span>Évaluations réalisées</span><b>${stats.evaluationCount}</b><small>Enregistrées localement</small></div>
+    <div class="contributionStatCard"><span>Envois volontaires</span><b>${stats.transmissionCount}</b><small>Réception confirmée</small></div>
     <div class="contributionStatCard"><span>Évaluations partagées</span><b>${stats.sentCount}</b><small>Transmises au projet</small></div>
-    <div class="contributionStatCard"><span>Taux de contribution</span><b>${stats.contributionRate}%</b><small>Partagées / réalisées</small></div>
     <div class="contributionStatCard"><span>Bénéficiaires suivis</span><b>${stats.beneficiaryCount}</b><small>Identifiants locaux distincts</small></div>
     <div class="contributionStatCard"><span>Dernière contribution</span><b style="font-size:24px">${ptbFormatContributionDate(stats.lastSent)}</b><small>Dernier envoi enregistré</small></div>
     <div class="contributionStatCard"><span>Domaines travaillés</span><b>${stats.domainWorkedCount}</b><small>Domaines cotés au moins une fois</small></div>
@@ -3362,10 +3364,8 @@ function viewContributions(){
       <h3>Votre rôle dans le projet collaboratif</h3>
       <p style="color:#667085;line-height:1.65">${ptbContributionImpactText(stats)}</p>
       <table class="table"><tbody>
-        <tr><th>Dossiers locaux</th><td>${stats.savedCount}</td></tr>
-        <tr><th>Évaluations réalisées</th><td>${stats.evaluationCount}</td></tr>
+        <tr><th>Envois volontaires</th><td>${stats.transmissionCount}</td></tr>
         <tr><th>Évaluations partagées</th><td>${stats.sentCount}</td></tr>
-        <tr><th>Taux de contribution</th><td>${stats.contributionRate}%</td></tr>
         <tr><th>Dernier envoi</th><td>${stats.lastSent ? new Date(stats.lastSent).toLocaleString("fr-FR") : "–"}</td></tr>
         <tr><th>Évolution moyenne initiale → finale</th><td>${evo}</td></tr>
       </tbody></table>
@@ -3423,6 +3423,7 @@ function viewCollaborativeProject(){
 }
 function ptbDownloadContributionSummary(){
   const stats = ptbContributionStats();
+  if(!stats.sentCount) return;
   const contributor = typeof ptbLoadContributorProfile === "function" ? ptbLoadContributorProfile() : {};
   const evo = stats.averageEvolution === "" ? "–" : (stats.averageEvolution > 0 ? "+" : "") + stats.averageEvolution + " pts";
   const domainRows = stats.topDomains.length
@@ -3453,9 +3454,8 @@ function ptbDownloadContributionSummary(){
     <div class="ptbSummaryHeader"><div><h1>Récapitulatif de contribution</h1><div class="ptbSummaryMuted">Programme collaboratif LEGO® Thérapie</div></div><div class="ptbSummaryMuted">${new Date().toLocaleString("fr-FR")}</div></div>
     <p><strong>Professionnel :</strong> ${escHtml(contributor.professionalName || "non renseigné")}<br><strong>Identifiant :</strong> ${escHtml(contributor.professionalId || "non renseigné")}</p>
     <div class="ptbSummaryGrid">
-      <div class="ptbSummaryCard">Évaluations réalisées<b>${stats.evaluationCount}</b></div>
+      <div class="ptbSummaryCard">Envois volontaires<b>${stats.transmissionCount}</b></div>
       <div class="ptbSummaryCard">Évaluations partagées<b>${stats.sentCount}</b></div>
-      <div class="ptbSummaryCard">Taux de contribution<b>${stats.contributionRate}%</b></div>
       <div class="ptbSummaryCard">Bénéficiaires suivis<b>${stats.beneficiaryCount}</b></div>
       <div class="ptbSummaryCard">Évolution moyenne<b>${evo}</b></div>
       <div class="ptbSummaryCard">Dernier envoi<b style="font-size:13pt">${stats.lastSent ? new Date(stats.lastSent).toLocaleString("fr-FR") : "–"}</b></div>
@@ -3464,7 +3464,7 @@ function ptbDownloadContributionSummary(){
     <table class="ptbSummaryTable"><thead><tr><th>Domaine</th><th>Nombre d’évaluations concernées</th></tr></thead><tbody>${domainRows}</tbody></table>
     <h2>Détails</h2>
     <table class="ptbSummaryTable"><tbody>
-      <tr><th>Dossiers locaux</th><td>${stats.savedCount}</td></tr>
+      <tr><th>Envois volontaires</th><td>${stats.transmissionCount}</td></tr>
       <tr><th>Suivis comparables initial/final</th><td>${stats.comparedBeneficiaries}</td></tr>
     </tbody></table>
   </section>`;
@@ -3530,6 +3530,7 @@ function ptbContributionCertificateHtml(stats, contributor, badge){
 }
 function ptbPrintContributionCertificate(){
   const stats = ptbContributionStats();
+  if(!stats.sentCount) return;
   const contributor = typeof ptbLoadContributorProfile === "function" ? ptbLoadContributorProfile() : {};
   const badge = ptbContributionBadge(stats.sentCount);
   const previous = document.getElementById("ptbContributionCertificateReport");
@@ -4926,13 +4927,13 @@ window.ptbTransmitToGoogleSheet = function(options){
     return;
   }
 
-  const btns = Array.from(document.querySelectorAll("button")).filter(btn => {
+  const btns = options.auto ? [] : Array.from(document.querySelectorAll("button")).filter(btn => {
     const text = btn.textContent || "";
     return text.includes("Contribuer au projet de recherche") || text.includes("Transmettre les donnees") || text.includes("Transmettre les données");
   });
   btns.forEach(btn => { btn.disabled = true; btn.dataset.oldText = btn.textContent; btn.textContent = "Contribution en cours..."; });
 
-  ptbRecordAttempt(payload,"sending");
+  if(!options.auto) ptbRecordAttempt(payload,"sending");
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),20000);
   return fetch(PTB_GOOGLE_SHEET_WEBHOOK_URL, {
@@ -4942,14 +4943,16 @@ window.ptbTransmitToGoogleSheet = function(options){
     if(!response.ok || response.type==="opaque")throw new Error("Réponse serveur non vérifiable");
     const receipt=await response.json();
     if(receipt.ok!==true || receipt.transmission_id!==payload.transmission_id || typeof receipt.receipt_id!=="string" || !receipt.receipt_id || receipt.summary_written!==true)throw new Error("La synthèse n’a pas été confirmée dans l’onglet Réponses.");
-    ptbRecordAttempt(payload,"confirmed",receipt.receipt_id);
-    ptbRecordContributionTransmission(payload,receipt.receipt_id);
-    ptbPublicToast("Réception confirmée. Reçu : "+receipt.receipt_id);
+    if(!options.auto){
+      ptbRecordAttempt(payload,"confirmed",receipt.receipt_id);
+      ptbRecordContributionTransmission(payload,receipt.receipt_id);
+      ptbPublicToast("Réception confirmée. Reçu : "+receipt.receipt_id);
+    }
     return {ok:true, receipt_id:receipt.receipt_id, summary_written:true};
   }).catch(err=>{
-    ptbRecordAttempt(payload,"unconfirmed");
+    if(!options.auto) ptbRecordAttempt(payload,"unconfirmed");
     if(options.auto){
-      ptbPublicToast("Envoi sans accusé confirmé. Aucun renvoi automatique ne sera tenté. Vérifiez « Mes contributions » avant tout nouvel envoi.");
+      ptbPublicToast("Envoi sans accusé confirmé. Aucun renvoi automatique ne sera tenté.");
       return {ok:false, error:err.message};
     }
     alert("Réception NON confirmée. Le serveur a peut-être reçu l’envoi, mais aucun reçu vérifiable n’a été obtenu. Ne renvoyez pas immédiatement les mêmes données. Référence : "+payload.transmission_id+". "+err.message);
@@ -4970,6 +4973,12 @@ function ptbRecordContributionTransmission(payload,receipt){
       .filter(Boolean);
     const transmissionId=payload.transmission_id || "ptb_" + Date.now();
     const entry={
+      origin:"voluntary",
+      // Figer uniquement les indicateurs des évaluations volontairement envoyées.
+      sharedStats:(payload.researchPayload?.scores_evaluations || [])
+        .filter(sc=>selected.includes(String(sc.evaluation)))
+        .map(sc=>({number:sc.evaluation, pct:sc.score_global,
+          domains:sc.domaines.filter(d=>d.max>0).map(d=>d.domaine)})),
       receipt_status:"confirmed",
       receipt_id:receipt,
       transmission_id:transmissionId,
@@ -5093,7 +5102,7 @@ async function ptbAutoTransmitAfterSave(repair=false){
     if(keys.length>500) keys.slice(0,keys.length-500).forEach(k=>delete history[k]);
     ptbSaveAutoTransmissionHistory(history);
     const result=await window.ptbTransmitToGoogleSheet({auto:true,payload});
-    report(result?.ok && result.summary_written===true ? "Réception confirmée pour "+transmissionId : "Réception non confirmée. "+(result?.error||"Vérifiez le profil professionnel."));
+    report(result?.ok && result.summary_written===true ? "Google Sheets · Sauvegarde confirmée" : "Réception non confirmée. "+(result?.error||"Vérifiez le profil professionnel."));
     history[key]={status:result&&result.ok?"confirmed":"unconfirmed",summary_written:!!(result&&result.summary_written),transmission_id:transmissionId,receipt_id:result&&result.receipt_id||"",attempted_at:history[key].attempted_at};
     ptbSaveAutoTransmissionHistory(history);
   }catch(error){
@@ -6028,9 +6037,12 @@ function viewGroupObservation(){
 }
 function ptbTransmissionHistory(){try{const r=JSON.parse(localStorage.getItem("ptb_transmission_attempts_v1")||"[]");return Array.isArray(r)?r:[]}catch(e){return []}}
 function ptbRecordAttempt(payload,status,receipt){
-  try{const records=ptbTransmissionHistory();const entry={transmission_id:payload.transmission_id,date:new Date().toISOString(),evaluations:String(payload.evaluations_selectionnees||""),status,receipt:receipt||""};const i=records.findIndex(x=>x.transmission_id===entry.transmission_id);if(i<0)records.unshift(entry);else records[i]=entry;localStorage.setItem("ptb_transmission_attempts_v1",JSON.stringify(records))}catch(e){console.warn("Historique non enregistré",e)}
+  try{const records=ptbTransmissionHistory();const entry={origin:"voluntary",transmission_id:payload.transmission_id,date:new Date().toISOString(),evaluations:String(payload.evaluations_selectionnees||""),status,receipt:receipt||""};const i=records.findIndex(x=>x.transmission_id===entry.transmission_id);if(i<0)records.unshift(entry);else records[i]=entry;localStorage.setItem("ptb_transmission_attempts_v1",JSON.stringify(records))}catch(e){console.warn("Historique non enregistré",e)}
 }
-function ptbReceiptPanel(){return `<section class="card"><h3>Accusés de réception de recherche</h3><p>Seul « Réception confirmée » prouve que le serveur a confirmé cet envoi. Les anciens envois sans reçu ne sont pas comptés comme confirmés.</p>${ptbTransmissionHistory().map(e=>`<p><b>${escHtml(e.date)}</b> · Évaluations ${escHtml(e.evaluations)}<br>${escHtml(e.status==='confirmed'?'Réception confirmée':e.status==='sending'?'Envoi commencé — réception non confirmée':'Réception non confirmée')}<br><small>Référence : ${escHtml(e.transmission_id)}${e.receipt?' · Reçu : '+escHtml(e.receipt):''}</small></p>`).join("")||"Aucun envoi suivi pour le moment."}</section>`}
+function ptbReceiptPanel(){
+  const attempts=ptbTransmissionHistory().filter(ptbIsVoluntary);
+  if(!attempts.length) return "";
+  return `<section class="card"><h3>Mes envois volontaires</h3><p>Seul « Réception confirmée » prouve que le serveur a confirmé cet envoi. Les anciens envois sans reçu ne sont pas comptés comme confirmés.</p>${attempts.map(e=>`<p><b>${escHtml(e.date)}</b> · Évaluations ${escHtml(e.evaluations)}<br>${escHtml(e.status==='confirmed'?'Réception confirmée':e.status==='sending'?'Envoi commencé — réception non confirmée':'Réception non confirmée')}<br><small>Référence : ${escHtml(e.transmission_id)}${e.receipt?' · Reçu : '+escHtml(e.receipt):''}</small></p>`).join("")||"Aucun envoi suivi pour le moment."}</section>`}
 const ptbDesktopHome=viewHome;
 viewHome=function(){return `<div class="notice noPrint"><b>Utilisation sur ordinateur recommandée.</b> La conservation des données sur tablette est en cours de fiabilisation. Après une séance, conservez une copie du dossier avec le bouton Dossier.</div>`+ptbDesktopHome()};
 const ptbPreviousContributions=viewContributions;
